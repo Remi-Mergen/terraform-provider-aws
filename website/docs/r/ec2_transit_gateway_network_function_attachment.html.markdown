@@ -16,7 +16,7 @@ For more information, see [Network function attachments](https://docs.aws.amazon
 
 ~> **NOTE:** The transit gateway must have Encryption Support disabled.
 
-~> **NOTE:** When the VPC endpoint service requires acceptance, this resource does not wait for the attachment to become available: creation returns while the attachment is `pendingAcceptance`, and adding an Availability Zone returns while the attachment is `modifying`. The owner of the endpoint service must accept the connection of each Availability Zone.
+~> **NOTE:** When the VPC endpoint service requires acceptance, this resource does not wait for the attachment to become available: creation returns while the attachment is `pendingAcceptance`, and adding an Availability Zone returns while the attachment is `modifying`. The owner of the endpoint service must accept the connection of each Availability Zone. If the endpoint service cannot be described from this account, as can happen when it is owned by another account, acceptance is assumed to be required.
 
 ## Example Usage
 
@@ -93,7 +93,7 @@ This resource exports the following attributes in addition to the arguments abov
 
 * `arn` - EC2 Transit Gateway Attachment ARN.
 * `id` - EC2 Transit Gateway Attachment identifier.
-* `tags_all` - A map of tags assigned to the resource, including those inherited from the provider [`default_tags` configuration block](https://registry.terraform.io/providers/hashicorp/aws/latest/docs#default_tags-configuration-block).
+* `tags_all` - Map of tags assigned to the resource, including those inherited from the provider [`default_tags` configuration block](https://registry.terraform.io/providers/hashicorp/aws/latest/docs#default_tags-configuration-block).
 
 ## Timeouts
 

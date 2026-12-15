@@ -30,6 +30,7 @@ import (
 	fwtypes "github.com/hashicorp/terraform-provider-aws/internal/framework/types"
 	"github.com/hashicorp/terraform-provider-aws/internal/retry"
 	tftags "github.com/hashicorp/terraform-provider-aws/internal/tags"
+	"github.com/hashicorp/terraform-provider-aws/internal/tfresource"
 	"github.com/hashicorp/terraform-provider-aws/names"
 )
 
@@ -309,7 +310,32 @@ func (r *transitGatewayNetworkFunctionAttachmentResource) Delete(ctx context.Con
 	input := ec2.DeleteTransitGatewayNetworkFunctionAttachmentInput{
 		TransitGatewayAttachmentId: aws.String(id),
 	}
-	_, err := conn.DeleteTransitGatewayNetworkFunctionAttachment(ctx, &input)
+	// An attachment that is still settling, for example just after its connections were
+	// accepted by the endpoint service owner, cannot be deleted yet and is answered with
+	// IncorrectState. Retry until it settles.
+	_, err := tfresource.RetryWhen(ctx, r.DeleteTimeout(ctx, data.Timeouts), func(ctx context.Context) (*ec2.DeleteTransitGatewayNetworkFunctionAttachmentOutput, error) {
+		return conn.DeleteTransitGatewayNetworkFunctionAttachment(ctx, &input)
+	}, func(err error) (bool, error) {
+		if !tfawserr.ErrCodeEquals(err, errCodeIncorrectState) {
+			return false, err
+		}
+
+		attachment, findErr := findTransitGatewayNetworkFunctionAttachmentByID(ctx, conn, id)
+
+		if findErr != nil {
+			return false, err
+		}
+
+		switch attachment.State {
+		case awstypes.TransitGatewayAttachmentStateInitiating,
+			awstypes.TransitGatewayAttachmentStateInitiatingRequest,
+			awstypes.TransitGatewayAttachmentStateModifying,
+			awstypes.TransitGatewayAttachmentStatePending:
+			return true, err
+		}
+
+		return false, err
+	})
 
 	if tfawserr.ErrCodeEquals(err, errCodeInvalidTransitGatewayAttachmentIDNotFound) {
 		return
@@ -324,7 +350,12 @@ func (r *transitGatewayNetworkFunctionAttachmentResource) Delete(ctx context.Con
 			return
 		}
 
-		if findErr == nil && attachment.State == awstypes.TransitGatewayAttachmentStateDeleting {
+		if findErr != nil {
+			response.Diagnostics.AddError(fmt.Sprintf("reading EC2 Transit Gateway Network Function Attachment (%s)", id), findErr.Error())
+			return
+		}
+
+		if attachment.State == awstypes.TransitGatewayAttachmentStateDeleting {
 			err = nil
 		}
 	}
@@ -346,8 +377,10 @@ func (r *transitGatewayNetworkFunctionAttachmentResource) Delete(ctx context.Con
 // It decides what "created" means. An attachment to a service that accepts connections
 // automatically still goes through "pendingAcceptance" for a few minutes before it becomes
 // "available", so that state cannot be taken as final unless acceptance is really required.
-// If the service cannot be described, acceptance is assumed not to be required and the
-// attachment is waited on until it is "available".
+// The service can only be described by accounts that may see it, which an account attaching
+// across accounts may not. If the service cannot be described, acceptance is assumed to be
+// required so that the wait does not run until timeout on an attachment that is waiting for
+// the service owner.
 func (r *transitGatewayNetworkFunctionAttachmentResource) acceptanceRequired(ctx context.Context, serviceName string) bool {
 	conn := r.Meta().EC2Client(ctx)
 
@@ -361,7 +394,7 @@ func (r *transitGatewayNetworkFunctionAttachmentResource) acceptanceRequired(ctx
 			names.AttrServiceName: serviceName,
 			"error":               err.Error(),
 		})
-		return false
+		return true
 	}
 
 	for _, v := range serviceDetails {
@@ -370,7 +403,7 @@ func (r *transitGatewayNetworkFunctionAttachmentResource) acceptanceRequired(ctx
 		}
 	}
 
-	return false
+	return true
 }
 
 func (r *transitGatewayNetworkFunctionAttachmentResource) flatten(ctx context.Context, c *conns.AWSClient, attachment *awstypes.TransitGatewayNetworkFunctionAttachment, data *transitGatewayNetworkFunctionAttachmentResourceModel) diag.Diagnostics { //nolint:unparam
